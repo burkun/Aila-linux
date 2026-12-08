@@ -412,7 +412,10 @@ void ValidateMessages(const Json::Value& messages, bool allowVision, ExtractedIm
     for (Json::ArrayIndex index = 0; index < messages.size(); ++index) {
         const auto& message = messages[index];
         const std::string prefix = "messages[" + std::to_string(index) + "]";
-        Fields(message, {"role", "content", "name", "reasoning_content", "tool_calls", "tool_call_id"}, prefix);
+        Fields(message, {"role", "content", "name", "reasoning_content", "tool_calls", "tool_call_id",
+                         // Standard OpenAI message extras plus non-standard client
+                         // metadata (e.g. "agent") that some UIs attach.
+                         "refusal", "function_call", "audio", "annotations", "agent"}, prefix);
         const auto role = String(message["role"], prefix + ".role", false, 16);
         if (role != "system" && role != "developer" && role != "user" && role != "assistant" && role != "tool") {
             throw ApiError(400, "unsupported_message_role", "Only system, developer, user, assistant and tool messages are supported", prefix + ".role");
