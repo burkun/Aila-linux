@@ -472,7 +472,7 @@ void ValidateMessages(const Json::Value& messages, bool allowVision, ExtractedIm
             const auto& part = content[partIndex];
             const auto parameter = prefix + ".content[" + std::to_string(partIndex) + "]";
             if (!allowVision) {
-                Fields(part, {"type", "text"}, parameter);
+                FieldsCompatible(part, {"type", "text"}, parameter);
                 if (String(part["type"], parameter + ".type", false, 32) != "text") {
                     throw ApiError(400, "unsupported_content_type", "Only text content parts are supported", parameter + ".type");
                 }
@@ -482,7 +482,7 @@ void ValidateMessages(const Json::Value& messages, bool allowVision, ExtractedIm
             if (!part.isObject()) Invalid(parameter, "Expected a JSON object");
             const auto partType = String(part["type"], parameter + ".type", false, 32);
             if (partType == "text") {
-                Fields(part, {"type", "text"}, parameter);
+                FieldsCompatible(part, {"type", "text"}, parameter);
                 String(part["text"], parameter + ".text");
             } else if (partType == "image_url" || partType == "image") {
                 if (role != "user") {
@@ -494,10 +494,10 @@ void ValidateMessages(const Json::Value& messages, bool allowVision, ExtractedIm
                 std::string uri;
                 std::string uriParam = parameter + ".image_url";
                 if (partType == "image_url") {
-                    Fields(part, {"type", "image_url"}, parameter);
+                    FieldsCompatible(part, {"type", "image_url"}, parameter);
                     ValidateImageUrlField(part["image_url"], uri, uriParam);
                 } else {
-                    Fields(part, {"type", "image", "image_url"}, parameter);
+                    FieldsCompatible(part, {"type", "image", "image_url"}, parameter);
                     if (part.isMember("image") && part["image"].isString()) {
                         uriParam = parameter + ".image";
                         uri = String(part["image"], uriParam, false, kMaxVisionBodyBytes);
