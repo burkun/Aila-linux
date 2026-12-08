@@ -308,6 +308,7 @@ set(MODEL_DENSE_SOURCES
 set(MODEL_QWEN35_SOURCES
     src/models/Qwen35HybridBackend.cpp
     src/vision/Qwen35VisionEncoder.cpp
+    src/vision/ImageDecode.cpp
 )
 
 set(MODEL_QWEN4EXP_ARENA_SOURCES
@@ -569,6 +570,7 @@ target_include_directories(AilaModelQwen35 PUBLIC
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src
 )
+target_include_directories(AilaModelQwen35 PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)
 
 add_library(AilaModelQwen4ExpArena STATIC ${MODEL_QWEN4EXP_ARENA_SOURCES})
 target_compile_definitions(AilaModelQwen4ExpArena PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN AILA_STATIC_LIB)

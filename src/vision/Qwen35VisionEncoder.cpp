@@ -4,6 +4,7 @@
 #include "core/Context.hpp"
 #include "profile/Profiling.hpp"
 #include "utils/EnvUtils.hpp"
+#include "vision/ImageDecode.hpp"
 #include "simdjson.h"
 #include <aurex/aurex.hpp>
 
@@ -867,12 +868,17 @@ bool Qwen35VisionEncoder::read_image_rgb(const std::string& uri,
     }
     return true;
 #else
-    (void)uri;
-    (void)width;
-    (void)height;
-    (void)rgb;
-    set_error(error_message, "Image decode is currently implemented for Windows only");
-    return false;
+    if (uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0) {
+        set_error(error_message, "HTTP/HTTPS image URL is not supported yet; please use a local file path");
+        return false;
+    }
+    std::string local_path = uri;
+    if (local_path.rfind("file://", 0) == 0) {
+        local_path = local_path.substr(7);
+        if (local_path.empty() || local_path.front() != '/') local_path = "/" + local_path;
+    }
+    return aila::vision::decode_image_rgb_from_file(local_path,
+                                                    width, height, rgb, error_message);
 #endif
 }
 
@@ -1510,13 +1516,8 @@ bool Qwen35VisionEncoder::read_image_rgb_from_memory(const uint8_t* data,
     }
     return true;
 #else
-    (void)data;
-    (void)size;
-    (void)width;
-    (void)height;
-    (void)rgb;
-    set_error(error_message, "Image decode is currently implemented for Windows only");
-    return false;
+    return aila::vision::decode_image_rgb_from_memory(data, size, width, height,
+                                                      rgb, error_message);
 #endif
 }
 

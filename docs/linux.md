@@ -168,10 +168,19 @@ PLE 放主机内存在本机稳态下没有速度收益（page cache 已经足�
 
 磁盘 I/O 实测：模型加载完成后连续跑两次 35B 基准（预填充 + 解码），`/proc/diskstats` 统计到的读写均为 **0 MiB**，推理期间不碰盘。SSD 磨损来自写入，而这里没有写入；`--ple-host-ram` 减少的是冷启动/内存压力时的**读取**（省掉约 11.9 GiB 的重复读盘），不是必需的寿命保护。
 
+### 前缀缓存（cached_tokens）
+
+服务端开启 `--reuse-sessions 1`（默认）后，会保留最多 `--sessions` 个已完成会话，按最长公共前缀复用 KV：
+
+- 新请求的 prompt 完整包含某个已缓存会话的 token 序列时，整段复用，`usage.prompt_tokens_details.cached_tokens` 等于被复用的 token 数；
+- 只有部分前缀时，需要命中 prefill checkpoint 才能恢复，否则截断失败，`cached_tokens` 为 0（日志里可见 `lcp>0` 但 `trunc_restored=0`）；
+- 视觉请求不复用前缀；
+- 该字段现在始终输出，0 表示没有命中。它是服务端会话级 KV 复用，不等同于 OpenAI 的自动哈希前缀缓存。
+
 ## 5. 已知限制
 
 - **无 WebUI 移植目标**：Web 资源仍会内嵌进二进制，用 `--no-webui` 关闭路由即可。
-- **多模态不可用**：ASR / 对齐 / TTS / YOLO 的 legacy v1 worker 传输是 Win32 专属，Linux 暂时返回 501。
+- **媒体 worker 不可用**：ASR / 对齐 / TTS / YOLO 的 legacy v1 worker 传输是 Win32 专属，Linux 返回 501。主模型的图像输入已支持（PNG/JPEG 等经 `stb_image` 解码，`/v1/models` 为 `vision:true`）。
 - **VRAM 预算查询**：`AILA_Q4E_DXGI_BUDGET` 在 Linux 下退回无效值，Qwen4Exp 的专家缓存按默认上限分配，未按实际可用显存自适应。
 - **AOT 默认关闭**：JIT 首次加载会慢一些；需要稳定延迟请用 `--aot` 构建。
 - **H2D 对齐拆分只覆盖模型权重加载**：其他从文件映射直接拷贝到设备的代码若遇到未对齐源，需要同样的拆分处理。

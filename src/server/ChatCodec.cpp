@@ -687,7 +687,9 @@ Json::Value Usage(uint64_t prompt, uint64_t generated, uint64_t cached, uint64_t
     usage["prompt_tokens"] = Json::UInt64(prompt);
     usage["completion_tokens"] = Json::UInt64(generated);
     usage["total_tokens"] = Json::UInt64(prompt + generated);
-    if (cached) usage["prompt_tokens_details"]["cached_tokens"] = Json::UInt64(cached);
+    // OpenAI always reports the field; keep 0 visible so clients can distinguish
+    // "no cache hit" from "provider does not report cache usage".
+    usage["prompt_tokens_details"]["cached_tokens"] = Json::UInt64(cached);
     usage["completion_tokens_details"]["reasoning_tokens"] = Json::UInt64(reasoningTokens);
     return usage;
 }
