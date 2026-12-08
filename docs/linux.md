@@ -79,18 +79,25 @@ modelscope download --model Blackwood416/Qwen4-35B-A3B-BNB-NF4 \
 | `server/ServerMainPosix.cpp` | 控制台信号、重启时 `execv` |
 | `utils/Tokenizer.cpp` | `merges.txt` 按行解析时去掉 CRLF 的 `\r`（POSIX 文本模式不会自动转换，否则所有 BPE 合并规则失效） |
 | `utils/SafeTensors.cpp` | 从文件映射向设备拷贝时，把源地址按 4 字节边界拆分（见下） |
-| `utils/EnvUtils.hpp` | Linux 不再强制常规 Level Zero 命令列表（见下） |
 
 ## 3.1 两个 Linux 运行时问题
 
 **BPE 合并全部失效。** `tokenizer-compat/merges.txt` 是 CRLF 行尾。Windows CRT 的文本模式会把 `\r\n` 转成 `\n`，POSIX 的 `std::ifstream` 不会，于是每条规则的第二半都带 `\r`，键永远匹配不上，所有文本退化成逐字节 token（`Hello` → 5 个 token，`你好` → 6 个 token）。修复后分词与 Python `tokenizers` 完全一致（`Hello` → `[9419]`，`你好` → `[109266]`）。
 
-**文件映射内存的未对齐 H2D 拷贝。** oneAPI 2026.2 / Level Zero 在 Linux 上、当源指针是文件映射页且不是 4 字节对齐时，会把源地址向上对齐并丢掉前 1–3 字节：大块拷贝在默认（立即命令列表）模式下表现为整体错位，而常规命令列表模式下连 1 字节拷贝都会坏。已用独立 SYCL 程序复现（普通堆内存任何对齐都正确）。处理方式：
+**只读文件映射 + 未对齐源指针的 H2D 拷贝。** Level Zero 的 Linux 驱动会把不满足 4 字节对齐的源指针交给一条单独的 “1-way coherent” userptr 路径。对只读的文件映射页，这条路径上的缓存刷新没有生效，拷贝会静默丢掉前 1–3 字节（数据整体错位）。独立 SYCL 实验可以稳定复现：
 
-1. Linux 保持运行时默认的立即命令列表，不再套用 Windows 的 `UR_L0_USE_IMMEDIATE_COMMANDLISTS=0`；
-2. 张量上传时按 4 字节边界拆分：先拷 1–3 字节的头部，再从对齐地址拷剩余部分。
+| 源内存 | 未对齐 | 结果 |
+| --- | --- | --- |
+| 普通堆（可写） | 任意 | 正确 |
+| 文件映射 `PROT_READ` | 对齐 | 正确 |
+| 文件映射 `PROT_READ` | 未对齐 | **错位** |
+| 同一文件 `PROT_READ\|PROT_WRITE` | 未对齐 | 正确 |
 
-修复后 35B 模型的真实模型容差测试与中文对话均正常。
+这与 compute-runtime 的修复记录一致：`fix: set misaligned source memory 1-way coherent`（NEO-14443）、`fix: pass ReadOnly flag only for page-misaligned input ptr`、`fix: make misaligned user memory 2-Way coherent`、`fix: l0, tag update on … ext host ptr`（NEO-15663）。
+
+处理方式：张量上传时按 4 字节边界拆分——先把 1–3 字节的头部复制到可写栈缓冲再拷，剩余部分从对齐地址直接拷贝。这样两部分都不再经过那条错误路径，也不需要改动 Aila 原有的运行时环境变量。
+
+修复后 35B 模型的真实模型容差测试（含常规与立即命令列表两种配置）与中文对话均正常。
 
 ## 4. 已知限制
 
