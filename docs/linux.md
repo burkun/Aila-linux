@@ -187,3 +187,51 @@ ctest --test-dir build-linux -L 'cpu|abi' --output-on-failure
 # 服务端协议与聊天编解码测试
 ctest --test-dir build-linux-server --output-on-failure
 ```
+
+## 7. 安装为开机自启服务（systemd）
+
+当前部署布局（示例路径 `/srv/aila`）：
+
+```
+AilaServer / AilaWorker / Aila      # 安装好的二进制
+models/Qwen4-35B-A3B-BNB-NF4        # 服务使用的模型
+.aila-api-token                     # 鉴权 token（600，方便本地取用）
+aila-server.json / aila-server.log  # 服务配置与日志（首次启动生成）
+```
+
+- 启动包装脚本：`/usr/local/bin/aila-server`（负责 source oneAPI 环境）
+- 鉴权变量：`/etc/aila/aila.env`（`AILA_SERVER_API_KEY`，root:<服务组> 640）
+- systemd 单元：`/etc/systemd/system/aila-server.service`
+
+服务参数：`--context 262144 --kv-type auto --mtp=on --no-webui --host 127.0.0.1 --port 8080`。
+注意：`--mtp auto` 实际不会开启 worker 的 MTP；需要显式 `--mtp=on`（会预留约 568 MB 显存，专家缓存相应减少）。
+262K 自动切到 INT8 KV + 主机流式缓存；默认监听回环地址。
+
+常用操作：
+
+```bash
+systemctl status aila-server
+sudo systemctl restart aila-server
+sudo journalctl -u aila-server -f
+```
+
+### Token 鉴权
+
+服务用 Bearer token 鉴权，不需要登录：
+
+```bash
+TOKEN=$(cat /srv/aila/.aila-api-token)
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/models
+curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8080/v1/chat/completions \
+  -d '{"model":"Qwen4-35B-A3B-BNB-NF4","messages":[{"role":"user","content":"你好"}]}'
+```
+
+未带 token 返回 `401 invalid_api_key`。
+
+对外暴露时的建议：
+
+1. 不要把 `--host` 改成 `0.0.0.0` 直接暴露明文 HTTP；优先用 Nginx/Caddy 反向代理并加 TLS。
+2. 反向代理要转发 `Authorization` 头。
+3. 轮换 token：修改 `/etc/aila/aila.env` 后 `systemctl restart aila-server`，同时更新 `.aila-api-token`。
+4. 需要限制来源时配合 `--cors-origin` 和防火墙；服务只做 token 鉴权，没有用户体系。
