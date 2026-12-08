@@ -169,7 +169,8 @@ void Fields(const Json::Value& object, std::initializer_list<std::string_view> a
     for (const auto& name : object.getMemberNames()) {
         if (std::find(allowed.begin(), allowed.end(), name) == allowed.end()) {
             const auto parameter = prefix.empty() ? name : prefix + "." + name;
-            throw ApiError(400, "unsupported_parameter", "This chat endpoint does not support the supplied field", parameter);
+            throw ApiError(400, "unsupported_parameter",
+                "This chat endpoint does not support the supplied field: " + parameter, parameter);
         }
     }
 }
@@ -891,7 +892,13 @@ ParsedChatCore PrepareChatCore(std::string_view body, const ChatSettings& settin
                   "frequency_penalty", "n", "enable_thinking", "max_thinking_tokens",
                   "thinking_budget", "thinking_budget_tokens", "tools", "tool_choice", "parallel_tool_calls",
                   "store", "reasoning_effort", "user", "metadata", "prompt_cache_key",
-                  "service_tier", "safety_identifier", "modalities", "stop"});
+                  "service_tier", "safety_identifier", "modalities", "stop",
+                  // Standard OpenAI fields Aila accepts but does not implement.
+                  // Keeping them out of the strict allowlist made otherwise
+                  // valid clients fail with HTTP 400 before generation.
+                  "response_format", "logprobs", "top_logprobs", "verbosity",
+                  "prediction", "reasoning", "web_search_options", "audio", "text",
+                  "functions", "function_call"});
     // Benign OpenAI/gateway passthrough fields accept null as omitted.
     for (const char* field : {"user", "prompt_cache_key", "service_tier", "safety_identifier"}) {
         if (root.isMember(field) && !root[field].isNull()) {
@@ -900,6 +907,19 @@ ParsedChatCore PrepareChatCore(std::string_view body, const ChatSettings& settin
     }
     if (root.isMember("metadata") && !root["metadata"].isNull() && !root["metadata"].isObject()) {
         Invalid("metadata", "Expected a JSON object");
+    }
+    if (root.isMember("response_format") && !root["response_format"].isNull() &&
+        !root["response_format"].isObject()) {
+        Invalid("response_format", "Expected a JSON object");
+    }
+    if (root.isMember("logprobs") && !root["logprobs"].isNull()) {
+        (void)Boolean(root["logprobs"], "logprobs");
+    }
+    if (root.isMember("top_logprobs") && !root["top_logprobs"].isNull()) {
+        (void)Unsigned(root["top_logprobs"], "top_logprobs", 20);
+    }
+    if (root.isMember("verbosity") && !root["verbosity"].isNull()) {
+        (void)String(root["verbosity"], "verbosity", true, 16);
     }
     if (root.isMember("modalities") && !root["modalities"].isNull()) {
         const auto& modalities = root["modalities"];
@@ -925,6 +945,14 @@ ParsedChatCore PrepareChatCore(std::string_view body, const ChatSettings& settin
         throw ApiError(400, "unsupported_parameter", "Server-side response storage is not supported", "store");
     }
     std::string requestedEffort;
+    // Newer clients send {"reasoning": {"effort": "..."}}; map it when the
+    // flat reasoning_effort field is absent.
+    if (root.isMember("reasoning") && root["reasoning"].isObject()) {
+        const auto& reasoning = root["reasoning"];
+        if (reasoning.isMember("effort") && reasoning["effort"].isString()) {
+            requestedEffort = reasoning["effort"].asString();
+        }
+    }
     if (root.isMember("reasoning_effort") && !root["reasoning_effort"].isNull()) {
         static const std::unordered_set<std::string> efforts = {
             "off", "none", "minimal", "low", "medium", "high", "xhigh", "max"};
