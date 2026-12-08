@@ -515,6 +515,13 @@ bool Tokenizer::load(const std::string& model_dir) {
             std::string line;
             int rank = 0;
             while (std::getline(mf, line)) {
+                // Windows CRT text mode strips CRLF; std::ifstream on POSIX does
+                // not. HF/vocab exports ship CRLF merges, and a trailing '\r'
+                // becomes part of the second merge piece, so no rule ever matches
+                // and every word falls back to per-byte tokens.
+                while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+                    line.pop_back();
+                }
                 if (line.empty()) continue;
                 // '#' is a legitimate merge-rule character (e.g. "## ##",
                 // "# include"); only the optional "#version" header is a comment.

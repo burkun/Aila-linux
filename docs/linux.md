@@ -77,6 +77,20 @@ modelscope download --model Blackwood416/Qwen4-35B-A3B-BNB-NF4 \
 | `server/SystemTelemetryPosix.cpp` | DXGI/PDH → `/proc` + sysfs（Arc 的 xe 驱动用 `gtidle` 差分估算占用，显存总量取 PCI BAR） |
 | `server/MediaWorkerClientPosix.cpp` | 多模态 worker（ASR/TTS/YOLO）在 Linux 上显式返回 501；文本服务不受影响 |
 | `server/ServerMainPosix.cpp` | 控制台信号、重启时 `execv` |
+| `utils/Tokenizer.cpp` | `merges.txt` 按行解析时去掉 CRLF 的 `\r`（POSIX 文本模式不会自动转换，否则所有 BPE 合并规则失效） |
+| `utils/SafeTensors.cpp` | 从文件映射向设备拷贝时，把源地址按 4 字节边界拆分（见下） |
+| `utils/EnvUtils.hpp` | Linux 不再强制常规 Level Zero 命令列表（见下） |
+
+## 3.1 两个 Linux 运行时问题
+
+**BPE 合并全部失效。** `tokenizer-compat/merges.txt` 是 CRLF 行尾。Windows CRT 的文本模式会把 `\r\n` 转成 `\n`，POSIX 的 `std::ifstream` 不会，于是每条规则的第二半都带 `\r`，键永远匹配不上，所有文本退化成逐字节 token（`Hello` → 5 个 token，`你好` → 6 个 token）。修复后分词与 Python `tokenizers` 完全一致（`Hello` → `[9419]`，`你好` → `[109266]`）。
+
+**文件映射内存的未对齐 H2D 拷贝。** oneAPI 2026.2 / Level Zero 在 Linux 上、当源指针是文件映射页且不是 4 字节对齐时，会把源地址向上对齐并丢掉前 1–3 字节：大块拷贝在默认（立即命令列表）模式下表现为整体错位，而常规命令列表模式下连 1 字节拷贝都会坏。已用独立 SYCL 程序复现（普通堆内存任何对齐都正确）。处理方式：
+
+1. Linux 保持运行时默认的立即命令列表，不再套用 Windows 的 `UR_L0_USE_IMMEDIATE_COMMANDLISTS=0`；
+2. 张量上传时按 4 字节边界拆分：先拷 1–3 字节的头部，再从对齐地址拷剩余部分。
+
+修复后 35B 模型的真实模型容差测试与中文对话均正常。
 
 ## 4. 已知限制
 
@@ -84,6 +98,8 @@ modelscope download --model Blackwood416/Qwen4-35B-A3B-BNB-NF4 \
 - **多模态不可用**：ASR / 对齐 / TTS / YOLO 的 legacy v1 worker 传输是 Win32 专属，Linux 暂时返回 501。
 - **VRAM 预算查询**：`AILA_Q4E_DXGI_BUDGET` 在 Linux 下退回无效值，Qwen4Exp 的专家缓存按默认上限分配，未按实际可用显存自适应。
 - **AOT 默认关闭**：JIT 首次加载会慢一些；需要稳定延迟请用 `--aot` 构建。
+- **H2D 对齐拆分只覆盖模型权重加载**：其他从文件映射直接拷贝到设备的代码若遇到未对齐源，需要同样的拆分处理。
+- **服务端 `--open`** 通过 `xdg-open` 打开浏览器，没有桌面环境时静默失败。
 - 服务端 `ServerV4Tests` 仍依赖 Windows API，Linux 只构建 `AilaServerChatTests` 与 `AilaServerClientTests`。
 
 ## 5. 测试

@@ -1,6 +1,7 @@
 #include "SafeTensors.hpp"
 #include "profile/Profiling.hpp"
 #include "utils/DeviceException.hpp"
+#include <cstring>
 #include <stdexcept>
 #include <algorithm>
 #include <filesystem>
@@ -237,8 +238,27 @@ static Tensor LoadTensorToGPU(const uint8_t* mmap_base_ptr,
     aila::DType dnnl_dtype = to_aila_dtype(meta.dtype);
     // Use owning tensor so replacement/free lifecycle is correct.
     Tensor t = Tensor::allocate(ctx, shape, dnnl_dtype);
+#ifdef _WIN32
     ctx.memcpy_h2d(t.data(), host_src_ptr, size_in_bytes);
-
+#else
+    // oneAPI 2026.2 / Level Zero on Linux mis-copies pageable buffers whose
+    // source address is not 4-byte aligned when the source is a file-backed
+    // mmap page: the driver aligns the pointer up and silently drops the
+    // leading 1-3 bytes (verified with a standalone SYCL repro). Split the
+    // copy so only the sub-4-byte head is unaligned; the bulk then starts at
+    // an aligned address and copies correctly.
+    const uintptr_t src_address = reinterpret_cast<uintptr_t>(host_src_ptr);
+    const size_t head_bytes = (4 - (src_address & 3)) & 3;
+    const size_t head = std::min(size_in_bytes, head_bytes);
+    if (head > 0) {
+        ctx.memcpy_h2d(t.data(), host_src_ptr, head);
+    }
+    if (size_in_bytes > head) {
+        ctx.memcpy_h2d(static_cast<std::byte*>(t.data()) + head,
+                       static_cast<const std::byte*>(host_src_ptr) + head,
+                       size_in_bytes - head);
+    }
+#endif
     return t;
 }
 
