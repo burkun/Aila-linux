@@ -175,6 +175,13 @@ void Fields(const Json::Value& object, std::initializer_list<std::string_view> a
     }
 }
 
+// Clients attach private metadata (agent, conversationRequestId, ...) to
+// messages and requests. Ignore unknown members but keep validating the shape
+// of every field this endpoint actually reads.
+void FieldsCompatible(const Json::Value& object, std::initializer_list<std::string_view>, const std::string& prefix = {}) {
+    if (!object.isObject()) Invalid(prefix, "Expected a JSON object");
+}
+
 std::string String(const Json::Value& value, const std::string& param, bool empty = true, size_t maxBytes = kProtocolMaxBodyBytes) {
     if (!value.isString()) Invalid(param, "Expected a string");
     auto text = value.asString();
@@ -412,7 +419,7 @@ void ValidateMessages(const Json::Value& messages, bool allowVision, ExtractedIm
     for (Json::ArrayIndex index = 0; index < messages.size(); ++index) {
         const auto& message = messages[index];
         const std::string prefix = "messages[" + std::to_string(index) + "]";
-        Fields(message, {"role", "content", "name", "reasoning_content", "tool_calls", "tool_call_id",
+        FieldsCompatible(message, {"role", "content", "name", "reasoning_content", "tool_calls", "tool_call_id",
                          // Standard OpenAI message extras plus non-standard client
                          // metadata (e.g. "agent") that some UIs attach.
                          "refusal", "function_call", "audio", "annotations", "agent"}, prefix);
@@ -890,7 +897,7 @@ ParsedChatCore PrepareChatCore(std::string_view body, const ChatSettings& settin
     }
     const size_t parseLimit = settings.allowVision ? kMaxVisionBodyBytes : settings.maxBodyBytes;
     const auto root = ParseBody(body, parseLimit);
-    Fields(root, {"model", "messages", "stream", "stream_options", "max_tokens", "max_completion_tokens",
+    FieldsCompatible(root, {"model", "messages", "stream", "stream_options", "max_tokens", "max_completion_tokens",
                   "temperature", "top_p", "top_k", "seed", "repetition_penalty", "presence_penalty",
                   "frequency_penalty", "n", "enable_thinking", "max_thinking_tokens",
                   "thinking_budget", "thinking_budget_tokens", "tools", "tool_choice", "parallel_tool_calls",
