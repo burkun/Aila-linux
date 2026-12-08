@@ -10,7 +10,7 @@
 #include "utils/EnvUtils.hpp"
 #include "worker/CApiWorkerEngine.hpp"
 #include "worker/InferenceWorkerMain.hpp"
-#include "worker/SharedInferenceEngine.hpp"
+#include "worker/InferenceWorker.hpp"
 #include "worker/WorkerDispatcher.hpp"
 #include "simdjson.h"
 

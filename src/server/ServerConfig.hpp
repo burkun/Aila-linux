@@ -198,11 +198,18 @@ bool TryApplyNoValueCliFlag(std::string_view name, ServerOptions& options, Confi
 bool TryApplyValueCliFlag(std::string_view name, std::string_view value,
                           ServerOptions& options, ConfigPresence& cliProvided);
 std::string BuildBrowserLaunchUrl(std::string_view host, uint16_t port);
-std::wstring BuildRestartCommandLine(const std::filesystem::path& exePath,
-                                     const std::filesystem::path& workerExecutable,
-                                     const std::filesystem::path& configFile,
-                                     const std::filesystem::path& shutdownFile = {},
-                                     const std::filesystem::path& reportFile = {});
-std::vector<wchar_t> CaptureEnvironmentBlock();
+#ifdef _WIN32
+using RestartCommandLine = std::wstring;
+using EnvironmentBlock = std::vector<wchar_t>;
+#else
+using RestartCommandLine = std::string;
+using EnvironmentBlock = std::vector<char>;
+#endif
+RestartCommandLine BuildRestartCommandLine(const std::filesystem::path& exePath,
+                                           const std::filesystem::path& workerExecutable,
+                                           const std::filesystem::path& configFile,
+                                           const std::filesystem::path& shutdownFile = {},
+                                           const std::filesystem::path& reportFile = {});
+EnvironmentBlock CaptureEnvironmentBlock();
 
 } // namespace aila::server

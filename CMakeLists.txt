@@ -1909,6 +1909,38 @@ if(WIN32)
     set_tests_properties(AilaProxyLoggingTests PROPERTIES LABELS "cpu;runtime" TIMEOUT 30)
 endif()
 
+if(NOT WIN32)
+    # POSIX IPC v2 worker and client. The HTTP server is a separate host-only
+    # project (tools/server/linux) that links this worker through IPC.
+    add_executable(AilaWorker
+        src/worker/WorkerMainPosix.cpp
+        src/worker/CApiWorkerEngine.cpp
+        src/worker/WorkerDispatcher.cpp
+        src/worker/InferenceWorkerMain.cpp
+        src/worker/SharedInferenceEngine.cpp
+        src/ipc/PosixPipe.cpp
+    )
+    target_compile_definitions(AilaWorker PRIVATE AILA_STATIC_LIB)
+    target_include_directories(AilaWorker PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(AilaWorker PRIVATE AilaLib simdjson AilaBuildIdentity AilaInferenceWorkerCore)
+    set_target_properties(AilaWorker PROPERTIES INSTALL_RPATH "$ORIGIN")
+
+    add_library(AilaInferenceClient STATIC
+        src/runtime/InferenceClient.cpp
+        src/runtime/PosixPipeTransport.cpp
+        src/runtime/ChildEnvironmentPosix.cpp
+        src/ipc/PosixPipe.cpp)
+    target_include_directories(AilaInferenceClient PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_options(AilaInferenceClient PRIVATE -fno-fast-math -fno-sycl -Wno-unused-command-line-argument)
+    target_link_libraries(AilaInferenceClient PUBLIC AilaInferenceProtocol Threads::Threads)
+endif()
+
+
 # ============================================================
 # Post-build: Copy runtime DLL dependencies
 # ============================================================

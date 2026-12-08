@@ -1,6 +1,13 @@
+#ifdef _WIN32
 #include <winsock2.h>
 #include <Windows.h>
 #include <shellapi.h>
+#else
+#include <fcntl.h>
+#include <spawn.h>
+#include <unistd.h>
+extern char** environ;
+#endif
 
 #include "server/HttpServer.hpp"
 #include "server/ChatCodec.hpp"
@@ -40,6 +47,18 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+using ProcessId = DWORD;
+using SocketType = SOCKET;
+using SockLenType = int;
+inline ProcessId CurrentProcessId() { return GetCurrentProcessId(); }
+#else
+using ProcessId = int;
+using SocketType = int;
+using SockLenType = socklen_t;
+inline ProcessId CurrentProcessId() { return static_cast<ProcessId>(::getpid()); }
+#endif
 
 namespace aila::server {
 namespace {
@@ -1031,8 +1050,9 @@ public:
 
     void SocketOptions(int descriptor) {
         const int requested = SocketSendBuffer;
-        int actual = 0, size = sizeof(actual);
-        const auto socket = static_cast<SOCKET>(descriptor);
+        int actual = 0;
+        SockLenType size = sizeof(actual);
+        const auto socket = static_cast<SocketType>(descriptor);
         const bool success = setsockopt(socket, SOL_SOCKET, SO_SNDBUF,
             reinterpret_cast<const char*>(&requested), sizeof(requested)) == 0 &&
             getsockopt(socket, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<char*>(&actual), &size) == 0;
@@ -2334,7 +2354,7 @@ void RequestRun::Execute() noexcept {
             if (hasVisionRequest) {
                 static std::atomic<uint64_t> sDgVisionTmpSeq{0};
                 const auto tmpDir = std::filesystem::temp_directory_path();
-                const DWORD pid = GetCurrentProcessId();
+                const ProcessId pid = CurrentProcessId();
                 tempFiles.paths.reserve(prepared.images.size());
                 tempFiles.utf8Paths.reserve(prepared.images.size());
                 for (size_t i = 0; i < prepared.images.size(); ++i) {
@@ -2484,7 +2504,7 @@ void RequestRun::Execute() noexcept {
             ScopedVisionTempFiles tempFiles;
             static std::atomic<uint64_t> sVisionTmpSeq{0};
             const auto tmpDir = std::filesystem::temp_directory_path();
-            const DWORD pid = GetCurrentProcessId();
+            const ProcessId pid = CurrentProcessId();
             tempFiles.paths.reserve(prepared.images.size());
             tempFiles.utf8Paths.reserve(prepared.images.size());
             for (size_t i = 0; i < prepared.images.size(); ++i) {
@@ -3658,6 +3678,7 @@ int RunHttpServer(const ServerOptions& options,
             std::to_string(service->options.port) + " (initializing models)");
         if (service->options.openBrowser && service->options.enableWebUi) {
             const std::string urlUtf8 = BuildBrowserLaunchUrl(service->options.host, service->options.port);
+#ifdef _WIN32
             const int needed = MultiByteToWideChar(
                 CP_UTF8, 0, urlUtf8.data(), static_cast<int>(urlUtf8.size()), nullptr, 0);
             if (needed > 0) {
@@ -3666,6 +3687,18 @@ int RunHttpServer(const ServerOptions& options,
                     CP_UTF8, 0, urlUtf8.data(), static_cast<int>(urlUtf8.size()), urlW.data(), needed);
                 ShellExecuteW(nullptr, L"open", urlW.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
+#else
+            posix_spawn_file_actions_t actions;
+            if (::posix_spawn_file_actions_init(&actions) == 0) {
+                (void)::posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+                (void)::posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+                std::string url = urlUtf8;
+                std::vector<char*> argv{const_cast<char*>("xdg-open"), url.data(), nullptr};
+                pid_t child = -1;
+                (void)::posix_spawnp(&child, "xdg-open", &actions, nullptr, argv.data(), environ);
+                ::posix_spawn_file_actions_destroy(&actions);
+            }
+#endif
         }
     });
     app.addListener(options.host, options.port);

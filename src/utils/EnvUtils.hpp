@@ -197,8 +197,14 @@ inline void configure_sycl_runtime_defaults() {
     };
     set_if_unset("UR_L0_USE_COPY_ENGINE", "1");
     set_if_unset("SYCL_PI_LEVEL_ZERO_USE_COPY_ENGINE", "1");
+#ifdef _WIN32
+    // Windows needs regular command lists for the isolated-worker launch path.
+    // On Linux the UR L0 adapter's regular-CL pageable-copy path corrupts
+    // H2D copies sourced from file-backed mmap pages, so keep the runtime
+    // default (immediate command lists) there.
     set_if_unset("UR_L0_USE_IMMEDIATE_COMMANDLISTS", "0");
     set_if_unset("SYCL_PI_LEVEL_ZERO_USE_IMMEDIATE_COMMANDLISTS", "0");
+#endif
     set_if_unset("UR_L0_BATCH_SIZE", "64");
     set_if_unset("SYCL_PI_LEVEL_ZERO_BATCH_SIZE", "64");
     set_if_unset("SYCL_UR_USE_LEVEL_ZERO_V2", "0");

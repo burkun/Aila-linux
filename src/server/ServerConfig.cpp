@@ -7,7 +7,13 @@
 #include "server/ServerLog.hpp"
 #include "utils/ModelSpec.hpp"
 
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <unistd.h>
+#include <cstring>
+extern char** environ;
+#endif
 #include <json/json.h>
 #include <simdjson.h>
 
@@ -190,6 +196,7 @@ bool RestartRequiredConfig::operator==(const RestartRequiredConfig& other) const
 }
 
 std::filesystem::path CurrentServerExecutablePath() {
+#ifdef _WIN32
     std::vector<wchar_t> buffer(MAX_PATH);
     for (;;) {
         const DWORD copied = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
@@ -204,12 +211,18 @@ std::filesystem::path CurrentServerExecutablePath() {
         }
         buffer.resize(buffer.size() * 2);
     }
+#else
+    std::error_code ec;
+    const auto target = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (ec) return {};
+    return target.lexically_normal();
+#endif
 }
 
 std::filesystem::path DefaultConfigPath() {
     const auto exePath = CurrentServerExecutablePath();
-    if (exePath.empty()) return std::filesystem::path(L"aila-server.json");
-    return (exePath.parent_path() / L"aila-server.json").lexically_normal();
+    if (exePath.empty()) return std::filesystem::path("aila-server.json");
+    return (exePath.parent_path() / "aila-server.json").lexically_normal();
 }
 
 std::optional<std::string> InferServerBackendFromModelDir(const std::filesystem::path& modelDir,
@@ -944,7 +957,8 @@ void SaveConfigFileAtomic(const std::filesystem::path& path, const PersistentSer
     if (!parent.empty()) {
         std::filesystem::create_directories(parent);
     }
-    const auto tempPath = std::filesystem::path(path.native() + L".tmp");
+    auto tempPath = path;
+    tempPath += ".tmp";
     {
         std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
         if (!file) {
@@ -961,12 +975,21 @@ void SaveConfigFileAtomic(const std::filesystem::path& path, const PersistentSer
             throw std::runtime_error("Failed writing temporary config file: " + tempPath.u8string());
         }
     }
+#ifdef _WIN32
     if (!MoveFileExW(tempPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         const DWORD err = GetLastError();
         std::error_code ec;
         std::filesystem::remove(tempPath, ec);
         throw std::runtime_error("Failed replacing config file (Win32 error " + std::to_string(err) + ")");
     }
+#else
+    std::error_code ec;
+    std::filesystem::rename(tempPath, path, ec);
+    if (ec) {
+        std::filesystem::remove(tempPath, ec);
+        throw std::runtime_error("Failed replacing config file: " + ec.message());
+    }
+#endif
 }
 
 Json::Value ToJson(const ImmediateConfig& config) {
@@ -2176,11 +2199,12 @@ std::string BuildBrowserLaunchUrl(std::string_view host, uint16_t port) {
     return "http://" + connectHost + ":" + std::to_string(port) + "/";
 }
 
-std::wstring BuildRestartCommandLine(const std::filesystem::path& exePath,
-                                     const std::filesystem::path& workerExecutable,
-                                     const std::filesystem::path& configFile,
-                                     const std::filesystem::path& shutdownFile,
-                                     const std::filesystem::path& reportFile) {
+RestartCommandLine BuildRestartCommandLine(const std::filesystem::path& exePath,
+                                           const std::filesystem::path& workerExecutable,
+                                           const std::filesystem::path& configFile,
+                                           const std::filesystem::path& shutdownFile,
+                                           const std::filesystem::path& reportFile) {
+#ifdef _WIN32
     std::wstring cmd = QuoteWin32CommandLineArg(exePath.wstring());
     cmd += L" --worker ";
     cmd += QuoteWin32CommandLineArg(workerExecutable.wstring());
@@ -2195,9 +2219,28 @@ std::wstring BuildRestartCommandLine(const std::filesystem::path& exePath,
         cmd += QuoteWin32CommandLineArg(reportFile.wstring());
     }
     return cmd;
+#else
+    const auto quote = [](const std::string& value) {
+        if (value.find_first_of(" \t\n\v\"") == std::string::npos) return value;
+        std::string out = "'";
+        for (const char character : value) {
+            if (character == '\'') out += "'\\''";
+            else out.push_back(character);
+        }
+        out += "'";
+        return out;
+    };
+    std::string cmd = quote(exePath.string());
+    cmd += " --worker " + quote(workerExecutable.string());
+    cmd += " --config " + quote(configFile.string());
+    if (!shutdownFile.empty()) cmd += " --shutdown-file " + quote(shutdownFile.string());
+    if (!reportFile.empty()) cmd += " --report " + quote(reportFile.string());
+    return cmd;
+#endif
 }
 
-std::vector<wchar_t> CaptureEnvironmentBlock() {
+EnvironmentBlock CaptureEnvironmentBlock() {
+#ifdef _WIN32
     LPWCH raw = GetEnvironmentStringsW();
     if (!raw) return {};
     const wchar_t* begin = raw;
@@ -2210,6 +2253,16 @@ std::vector<wchar_t> CaptureEnvironmentBlock() {
     std::vector<wchar_t> block(begin, cursor);
     FreeEnvironmentStringsW(raw);
     return block;
+#else
+    std::vector<char> block;
+    for (char** entry = environ; entry && *entry; ++entry) {
+        const size_t length = std::strlen(*entry);
+        block.insert(block.end(), *entry, *entry + length);
+        block.push_back('\0');
+    }
+    block.push_back('\0');
+    return block;
+#endif
 }
 
 } // namespace aila::server

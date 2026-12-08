@@ -208,6 +208,7 @@ add_library(AilaServerCore STATIC
     "${AILA_REPO_ROOT}/src/server/ServerLog.cpp"
     "${AILA_REPO_ROOT}/src/server/SystemTelemetry.cpp"
     "${AILA_REPO_ROOT}/src/server/MediaWorkerClient.cpp"
+    "${AILA_REPO_ROOT}/src/server/MediaCodec.cpp"
     "${AILA_REPO_ROOT}/src/server/EnvCatalog.cpp"
     "${AILA_REPO_ROOT}/src/utils/ModelSpec.cpp")
 target_link_libraries(AilaServerCore PUBLIC AilaServerChat Drogon::Drogon)

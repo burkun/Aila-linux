@@ -1,6 +1,9 @@
 #pragma once
 
+#include "ipc/IpcProtocol.hpp"
+#ifdef _WIN32
 #include "runtime/WorkerProcess.hpp"
+#endif
 #include "server/ServerLog.hpp"
 
 #include <atomic>
@@ -176,7 +179,9 @@ private:
     ServerLog& logger_;
 
     mutable std::mutex mutex_;
+#ifdef _WIN32
     runtime::WorkerProcess worker_;
+#endif
     std::atomic<bool> ready_{false};
     std::atomic<bool> shuttingDown_{false};
     std::atomic<int> pendingLogLevel_{-1};

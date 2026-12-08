@@ -2,7 +2,12 @@
 
 #include "runtime/ChildEnvironment.hpp"
 
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <cstdlib>
+#include <string>
+#endif
 #include <json/json.h>
 
 #include <algorithm>
@@ -14,6 +19,7 @@
 namespace aila::server {
 namespace {
 
+#ifdef _WIN32
 std::wstring Utf8ToWide(std::string_view value) {
     if (value.empty()) return {};
     const int needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
@@ -35,6 +41,7 @@ std::string WideToUtf8(std::wstring_view value) {
                         static_cast<int>(value.size()), out.data(), needed, nullptr, nullptr);
     return out;
 }
+#endif
 
 std::string LowerAscii(std::string_view s) {
     std::string out;
@@ -250,12 +257,17 @@ const std::vector<EnvVarSpec>& GetEnvCatalog() {
 }
 
 bool IsScrubbedRuntimeEnvKey(std::string_view key) {
+#ifdef _WIN32
     const std::wstring wkey = Utf8ToWide(key);
     if (wkey.empty()) return false;
     return aila::runtime::is_scrubbed_runtime_variable(wkey);
+#else
+    return aila::runtime::is_scrubbed_runtime_variable(std::wstring(key.begin(), key.end()));
+#endif
 }
 
 std::optional<std::string> ReadProcessEnvUtf8(std::string_view key) {
+#ifdef _WIN32
     const std::wstring wkey = Utf8ToWide(key);
     if (wkey.empty()) return std::nullopt;
     SetLastError(ERROR_SUCCESS);
@@ -273,14 +285,29 @@ std::optional<std::string> ReadProcessEnvUtf8(std::string_view key) {
     }
     buf.resize(copied);
     return WideToUtf8(buf);
+#else
+    if (key.empty()) return std::nullopt;
+    const std::string name(key);
+    const char* value = std::getenv(name.c_str());
+    if (!value) return std::nullopt;
+    return std::string(value);
+#endif
 }
 
 bool SetProcessEnvUtf8(std::string_view key, std::string_view value) {
+#ifdef _WIN32
     const std::wstring wkey = Utf8ToWide(key);
     if (wkey.empty()) return false;
     const std::wstring wval = Utf8ToWide(value);
     if (!value.empty() && wval.empty()) return false;
     return _wputenv_s(wkey.c_str(), wval.c_str()) == 0;
+#else
+    if (key.empty()) return false;
+    const std::string name(key);
+    const std::string text(value);
+    if (value.empty()) return ::unsetenv(name.c_str()) == 0;
+    return ::setenv(name.c_str(), text.c_str(), 1) == 0;
+#endif
 }
 
 Json::Value EnvCatalogToJson() {
