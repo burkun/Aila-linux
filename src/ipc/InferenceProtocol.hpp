@@ -81,7 +81,7 @@ struct Limits {
     uint32_t maxPrefillChunkSize = 512;
     uint32_t maxBufferedTokensPerRequest = 128;
     uint32_t maxLoadedModels = 1;
-    uint32_t maxSessions = 4;
+    uint32_t maxSessions = 8;
     uint64_t maxSessionCacheBytes = 0;
     uint32_t maxRetainedRequestHandles = 256;
     uint32_t tokenWindow = 32;
@@ -245,7 +245,7 @@ struct Command {
     std::string modelDirectory;
     std::string kvType = "bf16";
     uint32_t maxSequenceLength = 4096;
-    uint32_t maxSessions = 4;
+    uint32_t maxSessions = 8;
     uint64_t maxSessionCacheBytes = 0;
     uint64_t modelId = 0;
     std::optional<AllocationLimits> allocationLimits;

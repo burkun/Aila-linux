@@ -637,7 +637,7 @@ void ValidateRestartRequiredConfig(const RestartRequiredConfig& config, bool all
     if (config.prefillChunkSize < 1 || config.prefillChunkSize > 8192) {
         InvalidParam("restart_required.prefill_chunk_size", "prefill_chunk_size must be in 1..8192");
     }
-    if (config.sessions < 1 || config.sessions > 4) {
+    if (config.sessions < 1 || config.sessions > 8) {
         InvalidParam("restart_required.sessions", "sessions must be in 1..4");
     }
     if (config.decodeBatchSize < 1 || config.decodeBatchSize > 4 || config.decodeBatchSize > config.sessions) {
@@ -857,7 +857,7 @@ void ApplyConfigPatch(const Json::Value& root, PersistentServerConfig& target,
         }
         if (rr.isMember("sessions")) {
             target.restartRequired.sessions = static_cast<uint32_t>(
-                RequireUnsignedRange(rr["sessions"], "restart_required.sessions", 1, 4));
+                RequireUnsignedRange(rr["sessions"], "restart_required.sessions", 1, 8));
             if (presence) presence->sessions = true;
         }
         if (rr.isMember("decode_batch_size")) {
@@ -1317,7 +1317,7 @@ constexpr CliOptionDef kCliOptions[] = {
     {"--reuse-sessions", {}, CliArgKind::Required, "--reuse-sessions 0|1",
      "Reuse exact completed token prefixes, 0/1 (1)"},
     {"--sessions", {}, CliArgKind::Required, "--sessions N",
-     "Concurrent request slots, 1..4 (4)"},
+     "Concurrent request slots, 1..8 (4)"},
     {"--decode-batch-size", {}, CliArgKind::Required, "--decode-batch-size N",
      "Compatible decode rows, 1..4 and <= sessions (1)"},
     {"--max-new-tokens", {}, CliArgKind::Required, "--max-new-tokens N",
@@ -1700,7 +1700,7 @@ CliParseResult ParseServerCliArgs(const std::vector<std::string>& args, ServerOp
             options.reuseSessions = ParseCliUnsigned(value, 0, 1, name) != 0;
             result.cliProvided.reuseSessions = true;
         } else if (name == "--sessions") {
-            options.maxSessions = static_cast<uint32_t>(ParseCliUnsigned(value, 1, 4, name));
+            options.maxSessions = static_cast<uint32_t>(ParseCliUnsigned(value, 1, 8, name));
             result.cliProvided.sessions = true;
         } else if (name == "--decode-batch-size") {
             options.maxDecodeBatchSize = static_cast<uint32_t>(ParseCliUnsigned(value, 1, 4, name));
@@ -1916,7 +1916,7 @@ void ResolveServerStartupOptions(const CliParseResult& parsed, ServerOptions& op
     if (options.prefillChunkSize < 1 || options.prefillChunkSize > 8192) {
         throw std::invalid_argument("--prefill-chunk-size must be in 1..8192");
     }
-    if (options.maxSessions < 1 || options.maxSessions > 4) {
+    if (options.maxSessions < 1 || options.maxSessions > 8) {
         throw std::invalid_argument("--sessions must be in 1..4");
     }
     if (options.maxDecodeBatchSize < 1 || options.maxDecodeBatchSize > 4 ||

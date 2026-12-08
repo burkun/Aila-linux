@@ -3763,7 +3763,12 @@ int RunHttpServer(const ServerOptions& options,
                     }
 
                     host::InferenceClientOptions clientOptions;
-                    clientOptions.limits.maxActiveRequests = options.maxSessions;
+                    // The session pool controls retained prefix caches; concurrency stays
+                    // at the protocol's active-request ceiling so VRAM/token budgets are
+                    // not multiplied by --sessions.
+                    const uint32_t activeRequests = std::min<uint32_t>(
+                        options.maxSessions, wire::hard_limits().maxActiveRequests);
+                    clientOptions.limits.maxActiveRequests = activeRequests;
                     clientOptions.limits.maxPromptTokens = options.contextTokens;
                     clientOptions.limits.maxAttachmentBytes = std::max(clientOptions.limits.maxAttachmentBytes,
                         options.contextTokens * uint32_t{sizeof(int32_t)});
@@ -3773,7 +3778,7 @@ int RunHttpServer(const ServerOptions& options,
                     clientOptions.limits.maxGeneratedTokens = negotiatedMaxGenerated;
                     clientOptions.limits.maxPrefillChunkSize = std::min(options.prefillChunkSize, options.contextTokens);
                     clientOptions.limits.maxOutstandingTokens = std::max(clientOptions.limits.maxOutstandingTokens,
-                        uint64_t(options.maxSessions) * (options.contextTokens + negotiatedMaxGenerated));
+                        uint64_t(activeRequests) * (options.contextTokens + negotiatedMaxGenerated));
                     if (options.contextTokens > wire::hard_limits().maxPromptTokens) {
                         clientOptions.limits.maxIngressBytes = wire::kExtendedMaxIngressBytes;
                     }
