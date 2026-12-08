@@ -99,7 +99,74 @@ modelscope download --model Blackwood416/Qwen4-35B-A3B-BNB-NF4 \
 
 修复后 35B 模型的真实模型容差测试（含常规与立即命令列表两种配置）与中文对话均正常。
 
-## 4. 已知限制
+## 4. 性能对比（A770M 实测）
+
+测试环境：
+
+- Intel Arc **A770M 16 GB**（DG2），最高频率 2,050 MHz，整卡功耗上限 **117 W**
+- Intel Core i7-12700H（14C/20T），62 GB RAM
+- Ubuntu 24.04，Intel oneAPI 2026.2，Level Zero 1.14.36300
+
+复现命令：
+
+```bash
+# 35B：8K 预填充 + 解码
+./build-linux-aot/Aila -m ../models/Qwen4-35B-A3B-BNB-NF4 -s 16384 \
+    --bench --bench-pp 8192 --bench-tg 64 --bench-iters 3 \
+    --bench-warmup 1 --bench-greedy --no-mtp --cpu-threads 8
+
+# 0.6B：2K 预填充 + 256 token 解码
+./build-linux-aot/Aila -m ../models/Qwen3-0.6B-BNB-NF4 -s 4096 \
+    --bench --bench-pp 2048 --bench-tg 256 --bench-iters 3 \
+    --bench-warmup 1 --bench-greedy
+```
+
+### Qwen4-35B-A3B（NB4）
+
+| 指标 | JIT | AOT | Windows A770 桌面（README） | AOT / Windows |
+| --- | --- | --- | --- | --- |
+| 8K 预填充 | 2,160–2,218 tok/s | 2,158 tok/s | 2,503 tok/s | 86% |
+| 解码 B1（tg=256） | 54.4 tok/s | 59.2 tok/s | 75.2 tok/s | 79% |
+| 解码 B1（tg=64） | 55.9 tok/s | 59.9 tok/s | 75.2 tok/s | 80% |
+| MTP 解码 | ~62 tok/s | ~75–83 tok/s | 88.1 tok/s | 85–94% |
+
+MTP 用固定 192 token 输出对比：AOT 下 `--mtp` 3.47 s，`--no-mtp` 4.37 s（同一提示、同一输出长度），约快 26%；按 16.9 ms/token 折算约 83 tok/s。MTP 接受率随内容波动，因此给区间。
+
+压测期间 GPU 平均 1,960 MHz、封装功耗 105 W（接近 117 W 上限），说明处于功耗墙附近。
+
+### Qwen3-0.6B（NB4）
+
+| 指标 | JIT | AOT |
+| --- | --- | --- |
+| 2K 预填充 | 3,511 tok/s | 3,514 tok/s |
+| 解码 | 122.9 tok/s | 122.2 tok/s |
+
+小模型对 AOT 不敏感，已受限于带宽/延迟。
+
+### 结论
+
+- AOT 让 35B 解码提升约 9%，预填充基本不变；0.6B 两种构建持平。
+- 与 Windows A770 桌面卡相比，预填充约 86%、解码约 79%、MTP 约 85–94%。
+- 剩余差距主要来自硬件形态：A770M 功耗上限 117 W（桌面 A770 225 W）、最高 2,050 MHz、显存带宽略低；35B 的冷专家走 CPU，本机是 12700H 而非 18C Xeon。
+- 日常使用建议用 AOT 构建：`tools/server/linux/build.sh --aot`。功耗与温度不同的机器上数字会有波动。
+
+### 主机内存使用（62 GB）
+
+| 配置 | 峰值 RSS | 2K 预填充 | 解码 |
+| --- | --- | --- | --- |
+| 默认（PLE 文件映射） | 24.0 GB | 1,186 tok/s | 59.7 tok/s |
+| `--ple-host-ram` | 45.3 GB | 1,187 tok/s | 59.9 tok/s |
+
+内存分布：
+
+- **约 5.6 GiB**：主机专家 Arena；35B 的 10,240 个专家中，6,538 个常驻显存，3,702 个放主机内存并由 CPU 计算。
+- **约 33 GB**：模型分片 `mmap`，落在 page cache（可回收，不计入 RSS）。连续运行时二次加载基本不读盘。
+- **可选 11.9 GiB**：`--ple-host-ram` 把 PLE N-gram 表放进匿名内存，并解除 SafeTensors 映射。
+- **长上下文**：`AILA_Q4E_KV_STREAM` 在 ≥64K（BF16）或 ≥128K（INT8）时把全量 KV 放到主机内存，配合 `--context 262144 --kv-type auto`。
+
+PLE 放主机内存在本机稳态下没有速度收益（page cache 已经足够热），主要价值是冷启动/慢盘场景避免缺页，以及长上下文的确定性内存占用。短上下文解码受限于 GPU 功耗与显存带宽，增加主机内存不会更快。
+
+## 5. 已知限制
 
 - **无 WebUI 移植目标**：Web 资源仍会内嵌进二进制，用 `--no-webui` 关闭路由即可。
 - **多模态不可用**：ASR / 对齐 / TTS / YOLO 的 legacy v1 worker 传输是 Win32 专属，Linux 暂时返回 501。
@@ -109,7 +176,7 @@ modelscope download --model Blackwood416/Qwen4-35B-A3B-BNB-NF4 \
 - **服务端 `--open`** 通过 `xdg-open` 打开浏览器，没有桌面环境时静默失败。
 - 服务端 `ServerV4Tests` 仍依赖 Windows API，Linux 只构建 `AilaServerChatTests` 与 `AilaServerClientTests`。
 
-## 5. 测试
+## 6. 测试
 
 ```bash
 # 主工程 CPU/ABI 测试
