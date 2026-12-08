@@ -12,6 +12,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -497,7 +500,6 @@ bool Qwen4ExpHostArena::LoadFromModelWeights(const ModelWeights& weights, std::s
         bool read_fallback_logged = false;
         auto read_range = [](const std::string& path, uint64_t offset, uint8_t* dst,
                              size_t bytes, int threads) -> bool {
-            const auto wide = std::filesystem::u8path(path).wstring();
             std::vector<std::thread> pool;
             std::atomic<bool> ok{true};
             pool.reserve(static_cast<size_t>(threads));
@@ -508,6 +510,8 @@ bool Qwen4ExpHostArena::LoadFromModelWeights(const ModelWeights& weights, std::s
                     const size_t begin = std::min(bytes, per * static_cast<size_t>(t));
                     const size_t end = std::min(bytes, begin + per);
                     if (begin >= end) return;
+#ifdef _WIN32
+                    const auto wide = std::filesystem::u8path(path).wstring();
                     HANDLE h = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                                            OPEN_EXISTING,
                                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
@@ -533,6 +537,31 @@ bool Qwen4ExpHostArena::LoadFromModelWeights(const ModelWeights& weights, std::s
                     }
                     if (!good) ok = false;
                     CloseHandle(h);
+#else
+                    const int fd = ::open(path.c_str(), O_RDONLY);
+                    if (fd < 0) {
+                        ok = false;
+                        return;
+                    }
+                    (void)::posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+                    off_t pos = static_cast<off_t>(offset + begin);
+                    bool good = true;
+                    uint8_t* p = dst + begin;
+                    size_t left = end - begin;
+                    while (good && left > 0) {
+                        const size_t want = std::min<size_t>(left, 4u << 20);
+                        const ssize_t got = ::pread(fd, p, want, pos);
+                        if (got <= 0) {
+                            good = false;
+                            break;
+                        }
+                        p += got;
+                        pos += got;
+                        left -= static_cast<size_t>(got);
+                    }
+                    if (!good) ok = false;
+                    ::close(fd);
+#endif
                 });
             }
             for (auto& th : pool) th.join();

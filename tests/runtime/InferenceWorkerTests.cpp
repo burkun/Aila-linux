@@ -915,10 +915,24 @@ void TestHighRateEventPumping() {
     constexpr uint32_t kTokens = 100;
     const auto request = h.Submit(session, kTokens);
 
+    // Submit() pumps the worker while it waits for the Accepted response, so on
+    // a fast host part of the token stream (or even the terminal) can already be
+    // buffered in the harness before this loop starts. Continue from those
+    // events instead of assuming the stream begins at sequence 1.
     const auto start = Clock::now();
     uint64_t receivedTokens = 0;
     uint64_t acked = 0;
     bool terminalSeen = false;
+    for (const auto& pre : h.events[request]) {
+        if (pre.kind == wire::EventKind::Terminal) {
+            Expect(pre.summary.status == wire::RequestStatus::Completed &&
+                   pre.summary.generatedTokens == kTokens,
+                   "high-rate request did not complete cleanly: " + pre.summary.message);
+            terminalSeen = true;
+        } else {
+            ++receivedTokens;
+        }
+    }
     std::vector<uint64_t> ackRpcIds;
     const auto deadline = start + 5s;
     while (!terminalSeen && Clock::now() < deadline) {

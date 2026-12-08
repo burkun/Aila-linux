@@ -21,6 +21,11 @@ endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 project (Aila C CXX)
 
+if(NOT WIN32)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/src/utils/PosixCompat.hpp>")
+endif()
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AilaRuntimeDllSelection.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AilaSyclPch.cmake")
 
@@ -519,9 +524,7 @@ if(WIN32)
 endif()
 
 find_package(Threads REQUIRED)
-if(WIN32)
-    find_package(TBB CONFIG REQUIRED)
-endif()
+find_package(TBB CONFIG REQUIRED)
 
 # ============================================================
 # Split Static Libraries: AilaCore (CPU) -> AilaCoreOps (SYCL Ops) -> Family Models -> AilaEngine
@@ -542,10 +545,7 @@ target_include_directories(AilaCore PUBLIC
 
 add_library(AilaCoreOps STATIC ${CORE_OPS_SOURCES})
 target_compile_definitions(AilaCoreOps PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN AILA_STATIC_LIB)
-target_link_libraries(AilaCoreOps PUBLIC AilaCore Aurex::aurex AilaSyclOptions)
-if(WIN32)
-    target_link_libraries(AilaCoreOps PUBLIC TBB::tbb)
-endif()
+target_link_libraries(AilaCoreOps PUBLIC AilaCore Aurex::aurex AilaSyclOptions TBB::tbb)
 if(TARGET AilaLevelZero)
     target_link_libraries(AilaCoreOps PUBLIC AilaLevelZero)
 endif()
